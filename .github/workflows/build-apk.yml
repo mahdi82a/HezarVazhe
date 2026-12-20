@@ -1,0 +1,429 @@
+name: Build Hezar Vazhe APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Download game files
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Create Android project
+        shell: bash
+        run: |
+          set -e
+
+          test -s index.html
+
+          mkdir -p app/src/main/assets
+          mkdir -p app/src/main/java/ir/hezarvazhe/game
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/drawable
+
+          cp index.html app/src/main/assets/index.html
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "HezarVazhe"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'ir.hezarvazhe.game'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId "ir.hezarvazhe.game"
+                  minSdk 23
+                  targetSdk 35
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              buildTypes {
+                  debug {
+                      minifyEnabled false
+                  }
+
+                  release {
+                      minifyEnabled false
+                  }
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.webkit:webkit:1.12.1'
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.VIBRATE" />
+
+              <application
+                  android:allowBackup="true"
+                  android:hardwareAccelerated="true"
+                  android:icon="@drawable/game_icon"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:usesCleartextTraffic="false"
+                  android:theme="@style/GameTheme">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+
+                  </activity>
+
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/values/strings.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">هزار واژه</string>
+          </resources>
+          EOF
+
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="GameTheme" parent="android:style/Theme.Material.NoActionBar">
+                  <item name="android:windowNoTitle">true</item>
+                  <item name="android:windowFullscreen">true</item>
+                  <item name="android:windowBackground">#24104F</item>
+                  <item name="android:colorAccent">#FFD54F</item>
+                  <item name="android:navigationBarColor">#24104F</item>
+                  <item name="android:statusBarColor">#24104F</item>
+              </style>
+          </resources>
+          EOF
+
+          cat > app/src/main/res/drawable/game_icon.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector
+              xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+
+              <path
+                  android:fillColor="#32156E"
+                  android:pathData="M0,0H108V108H0Z"/>
+
+              <path
+                  android:fillColor="#7542DB"
+                  android:pathData="M12,12H96V96H12Z"/>
+
+              <path
+                  android:fillColor="#B86C12"
+                  android:pathData="M24,31H84V87H24Z"/>
+
+              <path
+                  android:fillColor="#FFD54F"
+                  android:pathData="M24,23H84V79H24Z"/>
+
+              <path
+                  android:fillColor="#FFF1A8"
+                  android:pathData="M24,23H84L76,31H32Z"/>
+
+              <path
+                  android:fillColor="#4B2398"
+                  android:pathData="M35,42L41,42L41,51Q41,59 54,59Q67,59 67,51L67,42L73,42L73,52Q73,66 54,66Q35,66 35,52Z"/>
+
+              <path
+                  android:fillColor="#4B2398"
+                  android:pathData="M51,69H57V75H51Z"/>
+          </vector>
+          EOF
+
+      - name: Create Android game engine
+        shell: bash
+        run: |
+          cat > app/src/main/java/ir/hezarvazhe/game/MainActivity.java <<'EOF'
+          package ir.hezarvazhe.game;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.os.Bundle;
+          import android.graphics.Color;
+          import android.view.View;
+          import android.webkit.WebView;
+          import android.webkit.WebSettings;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebViewClient;
+
+          import androidx.webkit.WebViewAssetLoader;
+
+          public class MainActivity extends Activity {
+
+              private WebView game;
+              private WebViewAssetLoader assetLoader;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  hideSystemBars();
+
+                  game = new WebView(this);
+                  game.setBackgroundColor(Color.rgb(36,16,79));
+                  game.setVerticalScrollBarEnabled(false);
+                  game.setHorizontalScrollBarEnabled(false);
+                  game.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+                  WebSettings settings = game.getSettings();
+
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setDefaultTextEncodingName("UTF-8");
+                  settings.setSupportZoom(false);
+                  settings.setBuiltInZoomControls(false);
+                  settings.setDisplayZoomControls(false);
+                  settings.setAllowFileAccess(false);
+                  settings.setAllowContentAccess(false);
+                  settings.setJavaScriptCanOpenWindowsAutomatically(false);
+                  settings.setTextZoom(100);
+
+                  assetLoader = new WebViewAssetLoader.Builder()
+                      .addPathHandler(
+                          "/assets/",
+                          new WebViewAssetLoader.AssetsPathHandler(this)
+                      )
+                      .build();
+
+                  game.setWebChromeClient(new WebChromeClient());
+
+                  game.setWebViewClient(new WebViewClient() {
+
+                      @Override
+                      public WebResourceResponse shouldInterceptRequest(
+                          WebView view,
+                          WebResourceRequest request
+                      ) {
+                          return assetLoader.shouldInterceptRequest(
+                              request.getUrl()
+                          );
+                      }
+
+                      @Override
+                      public boolean shouldOverrideUrlLoading(
+                          WebView view,
+                          WebResourceRequest request
+                      ) {
+                          return true;
+                      }
+
+                      @Override
+                      public boolean shouldOverrideUrlLoading(
+                          WebView view,
+                          String url
+                      ) {
+                          return true;
+                      }
+                  });
+
+                  setContentView(game);
+
+                  game.loadUrl(
+                      "https://appassets.androidplatform.net/assets/index.html"
+                  );
+              }
+
+              @SuppressWarnings("deprecation")
+              private void hideSystemBars() {
+
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                  );
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+
+                  if(hasFocus){
+                      hideSystemBars();
+                  }
+              }
+
+              @Override
+              public void onBackPressed() {
+
+                  String script =
+                      "(function(){" +
+                      "if(document.getElementById('helpModal')" +
+                      ".classList.contains('open')){" +
+                      "closeModals();return true;}" +
+
+                      "if(document.getElementById('winModal')" +
+                      ".classList.contains('open')){" +
+                      "goHome();return true;}" +
+
+                      "if(document.getElementById('game')" +
+                      ".classList.contains('active')){" +
+                      "backToLevels();return true;}" +
+
+                      "if(document.getElementById('levels')" +
+                      ".classList.contains('active')){" +
+                      "showChapters();return true;}" +
+
+                      "if(document.getElementById('chapters')" +
+                      ".classList.contains('active')){" +
+                      "goHome();return true;}" +
+
+                      "return false;" +
+                      "})();";
+
+                  game.evaluateJavascript(script, result -> {
+
+                      if(!"true".equals(result)){
+
+                          new AlertDialog.Builder(this)
+                              .setTitle("خروج از بازی")
+                              .setMessage("می‌خواهی از بازی خارج شوی؟")
+                              .setPositiveButton(
+                                  "بله",
+                                  (dialog,which) -> finish()
+                              )
+                              .setNegativeButton("خیر", null)
+                              .show();
+                      }
+                  });
+              }
+
+              @Override
+              protected void onPause() {
+                  if(game != null){
+                      game.onPause();
+                  }
+
+                  super.onPause();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+
+                  if(game != null){
+                      game.onResume();
+                  }
+
+                  hideSystemBars();
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if(game != null){
+                      game.stopLoading();
+                      game.destroy();
+                      game = null;
+                  }
+
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+      - name: Build installable APK
+        run: |
+          gradle --no-daemon :app:assembleDebug
+
+      - name: Rename APK
+        run: |
+          mkdir -p output
+          cp app/build/outputs/apk/debug/app-debug.apk output/HezarVazhe.apk
+
+      - name: Verify APK signature
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose output/HezarVazhe.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: HezarVazhe-Android
+          path: output/HezarVazhe.apk
+          retention-days: 30
+          if-no-files-found: error
