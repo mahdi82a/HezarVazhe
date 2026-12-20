@@ -1,4 +1,4 @@
-name: Build Hezar Vazhe APK
+name: Build HezarVazhe APK
 
 on:
   workflow_dispatch:
@@ -12,145 +12,131 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    name: Build Android Game
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:
-      - name: Download game files
+
+      - name: Download game
         uses: actions/checkout@v4
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-        - name: Setup Android SDK
+      - name: Check game file
         shell: bash
         run: |
           set -e
 
-          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-
-          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
-
-          "$SDKMANAGER" --version
-
-          if [ ! -f "$SDK/platforms/android-35/android.jar" ] || \
-             [ ! -x "$SDK/build-tools/35.0.0/apksigner" ]; then
-            yes | "$SDKMANAGER" --licenses > /dev/null || true
-            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          if [ ! -s index.html ]; then
+            echo "::error::index.html not found in repository root"
+            exit 1
           fi
 
-          echo "sdk.dir=$SDK" > local.properties
+          echo "Game file found successfully"
+          ls -lh index.html
 
-          echo "Android SDK is ready"
+      - name: Prepare build tools
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+
+          echo "Android SDK: $SDK"
+
+          if [ ! -d "$SDK" ]; then
+            echo "::error::Android SDK directory not found"
+            exit 1
+          fi
+
+          if [ -n "${JAVA_HOME_17_X64:-}" ]; then
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+            export PATH="$JAVA_HOME/bin:$PATH"
+            echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+            echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          fi
+
+          java -version
+          javac -version
+
+          PLATFORM=""
+
+          for DIR in $(find "$SDK/platforms" -maxdepth 1 -type d -name 'android-*' | sort -Vr); do
+            if [ -f "$DIR/android.jar" ]; then
+              PLATFORM="$DIR/android.jar"
+              break
+            fi
+          done
+
+          TOOLS=""
+
+          for DIR in $(find "$SDK/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -Vr); do
+            if [ -x "$DIR/aapt2" ] && \
+               [ -x "$DIR/d8" ] && \
+               [ -x "$DIR/zipalign" ] && \
+               [ -x "$DIR/apksigner" ]; then
+              TOOLS="$DIR"
+              break
+            fi
+          done
+
+          if [ -z "$PLATFORM" ]; then
+            echo "::error::Android platform not found"
+            exit 1
+          fi
+
+          if [ -z "$TOOLS" ]; then
+            echo "::error::Android build tools not found"
+            exit 1
+          fi
+
+          echo "ANDROID_JAR=$PLATFORM" >> "$GITHUB_ENV"
+          echo "BUILD_TOOLS=$TOOLS" >> "$GITHUB_ENV"
+
+          echo "Platform: $PLATFORM"
+          echo "Build tools: $TOOLS"
+
+          "$TOOLS/aapt2" version
+
+          echo "Build tools ready"
 
       - name: Create Android project
         shell: bash
         run: |
           set -e
 
-          test -s index.html
+          mkdir -p project/assets
+          mkdir -p project/res/drawable
+          mkdir -p project/res/values
+          mkdir -p project/src/ir/hezarvazhe/game
+          mkdir -p build/classes
+          mkdir -p build/dex
+          mkdir -p output
 
-          mkdir -p app/src/main/assets
-          mkdir -p app/src/main/java/ir/hezarvazhe/game
-          mkdir -p app/src/main/res/values
-          mkdir -p app/src/main/res/drawable
+          cp index.html project/assets/index.html
 
-          cp index.html app/src/main/assets/index.html
-
-          cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-
-          dependencyResolutionManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-
-          rootProject.name = "HezarVazhe"
-          include ':app'
-          EOF
-
-          cat > build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application' version '8.7.3' apply false
-          }
-          EOF
-
-          cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          EOF
-
-          cat > app/build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application'
-          }
-
-          android {
-              namespace 'ir.hezarvazhe.game'
-              compileSdk 35
-
-              defaultConfig {
-                  applicationId "ir.hezarvazhe.game"
-                  minSdk 23
-                  targetSdk 35
-                  versionCode 1
-                  versionName "1.0"
-              }
-
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-
-              buildTypes {
-                  debug {
-                      minifyEnabled false
-                  }
-
-                  release {
-                      minifyEnabled false
-                  }
-              }
-          }
-
-          dependencies {
-              implementation 'androidx.webkit:webkit:1.12.1'
-          }
-          EOF
-
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          cat > project/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <manifest
+              xmlns:android="http://schemas.android.com/apk/res/android"
+              package="ir.hezarvazhe.game"
+              android:versionCode="1"
+              android:versionName="1.0">
 
-              <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-sdk
+                  android:minSdkVersion="23"
+                  android:targetSdkVersion="35" />
+
+              <uses-permission
+                  android:name="android.permission.VIBRATE" />
 
               <application
-                  android:allowBackup="true"
-                  android:hardwareAccelerated="true"
-                  android:icon="@drawable/game_icon"
                   android:label="@string/app_name"
+                  android:icon="@drawable/game_icon"
+                  android:theme="@style/GameTheme"
+                  android:hardwareAccelerated="true"
+                  android:allowBackup="true"
                   android:supportsRtl="true"
-                  android:usesCleartextTraffic="false"
-                  android:theme="@style/GameTheme">
+                  android:usesCleartextTraffic="false">
 
                   <activity
                       android:name=".MainActivity"
@@ -159,39 +145,76 @@ jobs:
                       android:configChanges="orientation|screenSize|keyboardHidden">
 
                       <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
+
+                          <action
+                              android:name="android.intent.action.MAIN" />
+
+                          <category
+                              android:name="android.intent.category.LAUNCHER" />
+
                       </intent-filter>
 
                   </activity>
 
               </application>
+
           </manifest>
           EOF
 
-          cat > app/src/main/res/values/strings.xml <<'EOF'
+          cat > project/res/values/strings.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <string name="app_name">هزار واژه</string>
           </resources>
           EOF
 
-          cat > app/src/main/res/values/styles.xml <<'EOF'
+          cat > project/res/values/styles.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <style name="GameTheme" parent="android:style/Theme.Material.NoActionBar">
-                  <item name="android:windowNoTitle">true</item>
-                  <item name="android:windowFullscreen">true</item>
-                  <item name="android:windowBackground">#24104F</item>
-                  <item name="android:colorAccent">#FFD54F</item>
-                  <item name="android:navigationBarColor">#24104F</item>
-                  <item name="android:statusBarColor">#24104F</item>
+
+              <style
+                  name="GameTheme"
+                  parent="@android:style/Theme.Material.NoActionBar">
+
+                  <item name="android:windowNoTitle">
+                      true
+                  </item>
+
+                  <item name="android:windowFullscreen">
+                      true
+                  </item>
+
+                  <item name="android:windowBackground">
+                      #24104F
+                  </item>
+
+                  <item name="android:colorAccent">
+                      #FFD54F
+                  </item>
+
+                  <item name="android:navigationBarColor">
+                      #24104F
+                  </item>
+
+                  <item name="android:statusBarColor">
+                      #24104F
+                  </item>
+
               </style>
+
           </resources>
           EOF
 
-          cat > app/src/main/res/drawable/game_icon.xml <<'EOF'
+          echo "Android project created"
+
+      - name: Create game icon
+        shell: bash
+        run: |
+          set -e
+
+          cat > project/res/drawable/game_icon.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
+
           <vector
               xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="108dp"
@@ -200,39 +223,52 @@ jobs:
               android:viewportHeight="108">
 
               <path
-                  android:fillColor="#32156E"
+                  android:fillColor="#24104F"
                   android:pathData="M0,0H108V108H0Z"/>
 
               <path
-                  android:fillColor="#7542DB"
+                  android:fillColor="#6737C5"
                   android:pathData="M12,12H96V96H12Z"/>
 
               <path
-                  android:fillColor="#B86C12"
-                  android:pathData="M24,31H84V87H24Z"/>
+                  android:fillColor="#A96A11"
+                  android:pathData="M23,30H85V88H23Z"/>
 
               <path
-                  android:fillColor="#FFD54F"
-                  android:pathData="M24,23H84V79H24Z"/>
+                  android:fillColor="#FFD447"
+                  android:pathData="M23,21H85V79H23Z"/>
 
               <path
-                  android:fillColor="#FFF1A8"
-                  android:pathData="M24,23H84L76,31H32Z"/>
-
-              <path
-                  android:fillColor="#4B2398"
-                  android:pathData="M35,42L41,42L41,51Q41,59 54,59Q67,59 67,51L67,42L73,42L73,52Q73,66 54,66Q35,66 35,52Z"/>
+                  android:fillColor="#FFF3AE"
+                  android:pathData="M23,21H85L77,29H31Z"/>
 
               <path
                   android:fillColor="#4B2398"
-                  android:pathData="M51,69H57V75H51Z"/>
+                  android:pathData="M35,40L42,40L42,51Q42,59 54,59Q66,59 66,51L66,40L73,40L73,52Q73,66 54,66Q35,66 35,52Z"/>
+
+              <path
+                  android:fillColor="#4B2398"
+                  android:pathData="M50,69H58V76H50Z"/>
+
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M14,12L16,18L22,20L16,22L14,28L12,22L6,20L12,18Z"/>
+
+              <path
+                  android:fillColor="#FFE777"
+                  android:pathData="M92,78L94,84L100,86L94,88L92,94L90,88L84,86L90,84Z"/>
+
           </vector>
           EOF
 
-      - name: Create Android game engine
+          echo "Game icon created"
+
+      - name: Create game activity
         shell: bash
         run: |
-          cat > app/src/main/java/ir/hezarvazhe/game/MainActivity.java <<'EOF'
+          set -e
+
+          cat > project/src/ir/hezarvazhe/game/MainActivity.java <<'EOF'
           package ir.hezarvazhe.game;
 
           import android.app.Activity;
@@ -242,51 +278,71 @@ jobs:
           import android.view.View;
           import android.webkit.WebView;
           import android.webkit.WebSettings;
+          import android.webkit.WebViewClient;
           import android.webkit.WebChromeClient;
           import android.webkit.WebResourceRequest;
           import android.webkit.WebResourceResponse;
-          import android.webkit.WebViewClient;
+          import android.webkit.ValueCallback;
+          import android.content.DialogInterface;
 
-          import androidx.webkit.WebViewAssetLoader;
+          import java.io.InputStream;
+          import java.io.IOException;
+          import java.io.ByteArrayInputStream;
 
           public class MainActivity extends Activity {
 
               private WebView game;
-              private WebViewAssetLoader assetLoader;
+
+              private static final String GAME_URL =
+                  "https://game.invalid/index.html";
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
+
                   super.onCreate(savedInstanceState);
 
-                  hideSystemBars();
+                  fullscreen();
 
                   game = new WebView(this);
-                  game.setBackgroundColor(Color.rgb(36,16,79));
+
+                  game.setBackgroundColor(
+                      Color.rgb(36,16,79)
+                  );
+
                   game.setVerticalScrollBarEnabled(false);
                   game.setHorizontalScrollBarEnabled(false);
-                  game.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+                  game.setOverScrollMode(
+                      View.OVER_SCROLL_NEVER
+                  );
 
                   WebSettings settings = game.getSettings();
 
                   settings.setJavaScriptEnabled(true);
                   settings.setDomStorageEnabled(true);
+
                   settings.setDefaultTextEncodingName("UTF-8");
+
                   settings.setSupportZoom(false);
                   settings.setBuiltInZoomControls(false);
                   settings.setDisplayZoomControls(false);
+
                   settings.setAllowFileAccess(false);
                   settings.setAllowContentAccess(false);
-                  settings.setJavaScriptCanOpenWindowsAutomatically(false);
+
+                  settings.setJavaScriptCanOpenWindowsAutomatically(
+                      false
+                  );
+
                   settings.setTextZoom(100);
 
-                  assetLoader = new WebViewAssetLoader.Builder()
-                      .addPathHandler(
-                          "/assets/",
-                          new WebViewAssetLoader.AssetsPathHandler(this)
-                      )
-                      .build();
+                  settings.setMediaPlaybackRequiresUserGesture(
+                      true
+                  );
 
-                  game.setWebChromeClient(new WebChromeClient());
+                  game.setWebChromeClient(
+                      new WebChromeClient()
+                  );
 
                   game.setWebViewClient(new WebViewClient() {
 
@@ -295,8 +351,41 @@ jobs:
                           WebView view,
                           WebResourceRequest request
                       ) {
-                          return assetLoader.shouldInterceptRequest(
-                              request.getUrl()
+
+                          String address =
+                              request.getUrl().toString();
+
+                          if(GAME_URL.equals(address)){
+
+                              try{
+
+                                  InputStream file =
+                                      getAssets().open("index.html");
+
+                                  return new WebResourceResponse(
+                                      "text/html",
+                                      "UTF-8",
+                                      file
+                                  );
+
+                              }catch(IOException error){
+
+                                  return new WebResourceResponse(
+                                      "text/plain",
+                                      "UTF-8",
+                                      new ByteArrayInputStream(
+                                          "Game file missing".getBytes()
+                                      )
+                                  );
+                              }
+                          }
+
+                          return new WebResourceResponse(
+                              "text/plain",
+                              "UTF-8",
+                              new ByteArrayInputStream(
+                                  new byte[0]
+                              )
                           );
                       }
 
@@ -315,42 +404,59 @@ jobs:
                       ) {
                           return true;
                       }
+
                   });
 
                   setContentView(game);
 
-                  game.loadUrl(
-                      "https://appassets.androidplatform.net/assets/index.html"
-                  );
+                  game.loadUrl(GAME_URL);
               }
 
               @SuppressWarnings("deprecation")
-              private void hideSystemBars() {
+              private void fullscreen(){
 
-                  getWindow().getDecorView().setSystemUiVisibility(
-                      View.SYSTEM_UI_FLAG_FULLSCREEN
-                      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                      | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                  );
+                  getWindow()
+                      .getDecorView()
+                      .setSystemUiVisibility(
+
+                          View.SYSTEM_UI_FLAG_FULLSCREEN
+
+                          | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+
+                          | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+
+                          | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+
+                          | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+
+                          | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                      );
               }
 
               @Override
-              public void onWindowFocusChanged(boolean hasFocus) {
+              public void onWindowFocusChanged(
+                  boolean hasFocus
+              ){
+
                   super.onWindowFocusChanged(hasFocus);
 
                   if(hasFocus){
-                      hideSystemBars();
+                      fullscreen();
                   }
               }
 
               @Override
-              public void onBackPressed() {
+              public void onBackPressed(){
+
+                  if(game == null){
+                      finish();
+                      return;
+                  }
 
                   String script =
+
                       "(function(){" +
+
                       "if(document.getElementById('helpModal')" +
                       ".classList.contains('open')){" +
                       "closeModals();return true;}" +
@@ -372,27 +478,60 @@ jobs:
                       "goHome();return true;}" +
 
                       "return false;" +
+
                       "})();";
 
-                  game.evaluateJavascript(script, result -> {
+                  game.evaluateJavascript(
 
-                      if(!"true".equals(result)){
+                      script,
 
-                          new AlertDialog.Builder(this)
-                              .setTitle("خروج از بازی")
-                              .setMessage("می‌خواهی از بازی خارج شوی؟")
-                              .setPositiveButton(
-                                  "بله",
-                                  (dialog,which) -> finish()
-                              )
-                              .setNegativeButton("خیر", null)
-                              .show();
+                      new ValueCallback<String>(){
+
+                          @Override
+                          public void onReceiveValue(
+                              String value
+                          ){
+
+                              if(!"true".equals(value)){
+                                  showExitDialog();
+                              }
+                          }
                       }
-                  });
+                  );
+              }
+
+              private void showExitDialog(){
+
+                  new AlertDialog.Builder(this)
+
+                      .setTitle("خروج از بازی")
+
+                      .setMessage(
+                          "آیا می‌خواهی از بازی خارج شوی؟"
+                      )
+
+                      .setPositiveButton(
+                          "بله",
+                          new DialogInterface.OnClickListener(){
+
+                              @Override
+                              public void onClick(
+                                  DialogInterface dialog,
+                                  int which
+                              ){
+                                  finish();
+                              }
+                          }
+                      )
+
+                      .setNegativeButton("خیر",null)
+
+                      .show();
               }
 
               @Override
-              protected void onPause() {
+              protected void onPause(){
+
                   if(game != null){
                       game.onPause();
                   }
@@ -401,19 +540,22 @@ jobs:
               }
 
               @Override
-              protected void onResume() {
+              protected void onResume(){
+
                   super.onResume();
 
                   if(game != null){
                       game.onResume();
                   }
 
-                  hideSystemBars();
+                  fullscreen();
               }
 
               @Override
-              protected void onDestroy() {
+              protected void onDestroy(){
+
                   if(game != null){
+
                       game.stopLoading();
                       game.destroy();
                       game = null;
@@ -424,23 +566,132 @@ jobs:
           }
           EOF
 
-      - name: Build installable APK
-        run: |
-          gradle --no-daemon :app:assembleDebug
+          echo "Game activity created"
 
-      - name: Rename APK
+      - name: Compile Android resources
+        shell: bash
         run: |
-          mkdir -p output
-          cp app/build/outputs/apk/debug/app-debug.apk output/HezarVazhe.apk
+          set -euo pipefail
 
-      - name: Verify APK signature
+          "$BUILD_TOOLS/aapt2" compile \
+            --dir project/res \
+            -o build/resources.zip
+
+          "$BUILD_TOOLS/aapt2" link \
+            -I "$ANDROID_JAR" \
+            --manifest project/AndroidManifest.xml \
+            -A project/assets \
+            -o build/game-unsigned.apk \
+            build/resources.zip
+
+          echo "Resources compiled"
+
+      - name: Compile Java
+        shell: bash
         run: |
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose output/HezarVazhe.apk
+          set -euo pipefail
+
+          javac \
+            -encoding UTF-8 \
+            -source 8 \
+            -target 8 \
+            -classpath "$ANDROID_JAR" \
+            -d build/classes \
+            project/src/ir/hezarvazhe/game/MainActivity.java
+
+          jar cf build/classes.jar -C build/classes .
+
+          echo "Java compiled successfully"
+
+      - name: Convert Java to DEX
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          "$BUILD_TOOLS/d8" \
+            --min-api 23 \
+            --lib "$ANDROID_JAR" \
+            --output build/dex \
+            build/classes.jar
+
+          test -s build/dex/classes.dex
+
+          echo "DEX created successfully"
+
+      - name: Package APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          (
+            cd build/dex
+            zip -q -0 ../game-unsigned.apk *.dex
+          )
+
+          "$BUILD_TOOLS/zipalign" \
+            -f \
+            4 \
+            build/game-unsigned.apk \
+            build/game-aligned.apk
+
+          echo "APK packaged successfully"
+
+      - name: Generate test signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          keytool -genkeypair \
+            -keystore build/debug.keystore \
+            -storetype JKS \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -noprompt
+
+          echo "Test signing key created"
+
+      - name: Sign APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks build/debug.keystore \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --min-sdk-version 23 \
+            --out output/HezarVazhe.apk \
+            build/game-aligned.apk
+
+          echo "APK signed"
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          "$BUILD_TOOLS/apksigner" verify \
+            --verbose \
+            output/HezarVazhe.apk
+
+          test -s output/HezarVazhe.apk
+
+          unzip -t output/HezarVazhe.apk
+
+          echo "APK verified successfully"
+
+          ls -lh output/HezarVazhe.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: HezarVazhe-Android
+          name: HezarVazhe-APK
           path: output/HezarVazhe.apk
           retention-days: 30
           if-no-files-found: error
