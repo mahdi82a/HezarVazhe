@@ -1,4 +1,4 @@
-name: Build HezarVazhe APK
+name: Build Nabz Iran APK
 
 on:
   workflow_dispatch:
@@ -12,264 +12,1333 @@ permissions:
 
 jobs:
   build:
-    name: Build Android Game
+    name: Build Nabz Iran Android Game
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:
+      - name: Download project
+        uses: actions/checkout@v6
 
-      - name: Download game
-        uses: actions/checkout@v4
-
-      - name: Check game file
-        shell: bash
-        run: |
-          set -e
-
-          if [ ! -s index.html ]; then
-            echo "::error::index.html not found in repository root"
-            exit 1
-          fi
-
-          echo "Game file found successfully"
-          ls -lh index.html
-
-      - name: Prepare build tools
+      - name: Prepare Android tools
         shell: bash
         run: |
           set -euo pipefail
 
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
 
-          echo "Android SDK: $SDK"
-
-          if [ ! -d "$SDK" ]; then
-            echo "::error::Android SDK directory not found"
-            exit 1
-          fi
-
           if [ -n "${JAVA_HOME_17_X64:-}" ]; then
-            export JAVA_HOME="$JAVA_HOME_17_X64"
-            export PATH="$JAVA_HOME/bin:$PATH"
-            echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
-            echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+            echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+            echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
           fi
 
-          java -version
-          javac -version
-
-          PLATFORM=""
-
-          for DIR in $(find "$SDK/platforms" -maxdepth 1 -type d -name 'android-*' | sort -Vr); do
-            if [ -f "$DIR/android.jar" ]; then
-              PLATFORM="$DIR/android.jar"
-              break
-            fi
-          done
+          ANDROID_JAR="$(find "$SDK/platforms" -name android.jar | sort -Vr | sed -n '1p')"
 
           TOOLS=""
 
-          for DIR in $(find "$SDK/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -Vr); do
-            if [ -x "$DIR/aapt2" ] && \
-               [ -x "$DIR/d8" ] && \
-               [ -x "$DIR/zipalign" ] && \
-               [ -x "$DIR/apksigner" ]; then
-              TOOLS="$DIR"
+          for d in $(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -Vr); do
+            if [ -x "$d/aapt2" ] && [ -x "$d/d8" ] && [ -x "$d/apksigner" ] && [ -x "$d/zipalign" ]; then
+              TOOLS="$d"
               break
             fi
           done
 
-          if [ -z "$PLATFORM" ]; then
-            echo "::error::Android platform not found"
-            exit 1
-          fi
+          test -f "$ANDROID_JAR"
+          test -n "$TOOLS"
+          test -s index.html
 
-          if [ -z "$TOOLS" ]; then
-            echo "::error::Android build tools not found"
-            exit 1
-          fi
-
-          echo "ANDROID_JAR=$PLATFORM" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$ANDROID_JAR" >> "$GITHUB_ENV"
           echo "BUILD_TOOLS=$TOOLS" >> "$GITHUB_ENV"
 
-          echo "Platform: $PLATFORM"
-          echo "Build tools: $TOOLS"
-
-          "$TOOLS/aapt2" version
-
-          echo "Build tools ready"
-
-      - name: Create Android project
-        shell: bash
-        run: |
-          set -e
-
           mkdir -p project/assets
-          mkdir -p project/res/drawable
           mkdir -p project/res/values
-          mkdir -p project/src/ir/hezarvazhe/game
+          mkdir -p project/res/drawable
+          mkdir -p project/src/ir/nabziran/bank
           mkdir -p build/classes
           mkdir -p build/dex
           mkdir -p output
 
-          cp index.html project/assets/index.html
+      - name: Repair incomplete game automatically
+        shell: bash
+        run: |
+          set -euo pipefail
 
-          cat > project/AndroidManifest.xml <<'EOF'
+          python3 <<'PYTHON'
+          from pathlib import Path
+          import re
+
+          source = Path("index.html").read_text(encoding="utf-8-sig")
+
+          marker = "function confirmEnd(){"
+
+          required = [
+              "function welcome()",
+              "function startNew(",
+              "function cityHTML()",
+              "function bankHTML()",
+              "function marketHTML()",
+              "function lifeHTML()",
+              "function tasksHTML()",
+              "function dailyReport()",
+              "function openEvent()",
+              "function decide(",
+              "var eventGroups=",
+              "var policies=",
+              marker
+          ]
+
+          for item in required:
+              if item not in source:
+                  raise SystemExit("Missing game section: " + item)
+
+          original = source
+
+          source = source.split(marker, 1)[0]
+
+          source = source.replace(
+              'state.difficulty==="easy"?.65:1',
+              'state.difficulty==="easy" ? 0.65 : 1'
+          )
+
+          source = source.replace(
+              'state.difficulty==="easy"?.75:1',
+              'state.difficulty==="easy" ? 0.75 : 1'
+          )
+
+          source = source.replace(
+              'inset:0;',
+              'top:0;right:0;bottom:0;left:0;'
+          )
+
+          source = source.replace(
+              'width:min(100%,850px);',
+              'width:100%;max-width:850px;'
+          )
+
+          source = source.replace(
+              'width:min(100%,470px);',
+              'width:100%;max-width:470px;'
+          )
+
+          source = source.replace(
+              'height:clamp(285px,85vw,470px);',
+              'height:85vw;min-height:285px;max-height:470px;'
+          )
+
+          source = source.replace(
+              'width:min(66vw,390px);',
+              'width:66vw;max-width:390px;'
+          )
+
+          source = source.replace(
+              'height:min(66vw,390px);',
+              'height:66vw;max-height:390px;'
+          )
+
+          source = source.replace(
+              'padding:9px 5px max(12px,env(safe-area-inset-bottom));',
+              'padding:9px 5px 16px;'
+          )
+
+          old_start = source.find('<script>')
+          old_end = source.find('</script>', old_start)
+
+          if old_start < 0 or old_end < 0:
+              raise SystemExit("Startup script not found")
+
+          diagnostics = r'''
+          <script>
+          (function(){
+
+           function showError(message){
+
+            var box=document.getElementById("gameError");
+
+            if(!box){
+             box=document.createElement("div");
+             box.id="gameError";
+
+             box.style.cssText=
+              "position:fixed;top:12px;left:12px;right:12px;"+
+              "z-index:99999;background:#651c35;color:white;"+
+              "padding:18px;border-radius:16px;"+
+              "white-space:pre-wrap;overflow:auto;"+
+              "max-height:65vh;direction:ltr;font-size:13px;";
+
+             document.body.appendChild(box);
+            }
+
+            box.textContent="خطا در اجرای بازی\n"+message;
+           }
+
+           window.addEventListener("error",function(e){
+            showError(
+             String(e.message||"Unknown error")+
+             "\nLine: "+(e.lineno||0)+
+             "\nColumn: "+(e.colno||0)+
+             "\n"+(e.error&&e.error.stack?e.error.stack:"")
+            );
+           });
+
+           window.addEventListener("unhandledrejection",function(e){
+            showError(String(e.reason||"Promise error"));
+           });
+
+           if(!Object.assign){
+            Object.assign=function(target){
+             for(var i=1;i<arguments.length;i++){
+              var obj=arguments[i]||{};
+              for(var k in obj){
+               if(Object.prototype.hasOwnProperty.call(obj,k)){
+                target[k]=obj[k];
+               }
+              }
+             }
+             return target;
+            };
+           }
+
+          })();
+          </script>
+          '''
+
+          source = source[:old_start] + diagnostics + source[old_end+9:]
+
+          ending = r'''
+
+          function confirmEnd(){
+
+           if(!state||state.gameOver)return;
+
+           if(state.activeEvent){
+            openEvent();
+            return;
+           }
+
+           var remaining=3-state.eventIndex;
+
+           modal(
+            '<div class="modalIcon">🌙</div>'+
+            '<h2 class="center">پایان روز کاری</h2>'+
+
+            row("روز",fa(state.day))+
+            row("پرونده‌های تکمیل‌شده",fa(state.eventIndex)+" از ۳")+
+            row("فرصت باقی‌مانده",fa(state.actions))+
+            row("انرژی",fa(state.energy)+"٪")+
+
+            (remaining>0?
+             '<div class="notice">'+
+             fa(remaining)+
+             ' پرونده بررسی نشده داری. پایان روز باعث کاهش اعتبار می‌شود.'+
+             '</div>':
+             '<p class="greenText center">تمام پرونده‌ها بررسی شده‌اند.</p>')+
+
+            button("finishday","خواب و شروع روز بعد","wide gold")
+           );
+          }
+
+          function finishDay(){
+
+           if(!state||state.gameOver||state.activeEvent)return;
+
+           closeModal();
+
+           var day=state.day;
+           var oldRank=state.rank;
+
+           var difficulty=
+            state.difficulty==="hard" ? 1.3 :
+            state.difficulty==="easy" ? 0.75 : 1;
+
+           var complete=
+            state.eventIndex===3&&
+            state.bankVisited&&
+            state.policyUsed&&
+            state.reputation>=50&&
+            state.stress<70;
+
+           var reward=0;
+           var bonusXP=0;
+           var salary=0;
+           var expenses=0;
+
+           if(complete){
+
+            reward=5;
+            bonusXP=25;
+            state.reputation+=2;
+
+           }else if(state.eventIndex===3){
+
+            reward=2;
+            bonusXP=12;
+
+           }else{
+
+            var missed=3-state.eventIndex;
+
+            state.reputation-=missed*3;
+            state.trust-=missed;
+            state.stress+=missed*2;
+           }
+
+           state.cash+=reward;
+           state.xp+=bonusXP;
+
+           if(day%30===0){
+
+            salary=ranks[state.rank][1];
+
+            state.cash+=salary;
+
+            log("واریز حقوق ماهانه: "+money(salary));
+           }
+
+           if(day%7===0){
+
+            expenses=state.house===0 ? 4 : 2;
+
+            expenses+=state.car;
+
+            if(state.cash<expenses){
+             state.stress+=12;
+             state.health-=5;
+            }
+
+            state.cash=Math.max(0,state.cash-expenses);
+
+            log("پرداخت هزینه‌های زندگی: "+money(expenses));
+           }
+
+           state.budget+=
+            1.7+
+            state.growth*0.12-
+            state.debt*0.003;
+
+           state.reserves+=random(0,10)/20;
+
+           var pressure=
+            (state.inflation-25)*0.00012+
+            (60-state.trust)*0.00008+
+            (22-state.interest)*0.0002;
+
+           var drift=random(-35,35)/10000;
+
+           var oldDollar=state.dollar;
+
+           state.dollar*=
+            1+(pressure+drift)*difficulty;
+
+           var currencyChange=
+            (state.dollar-oldDollar)/oldDollar;
+
+           state.gold*=
+            1+currencyChange+random(-40,40)/10000;
+
+           state.stock*=
+            1+state.growth*0.0003+
+            random(-60,60)/10000;
+
+           state.inflation+=
+            (22-state.interest)*0.012+
+            Math.max(0,-state.budget)*0.004+
+            random(-15,18)/100*difficulty;
+
+           state.growth+=
+            (3-state.growth)*0.035+
+            random(-12,12)/100;
+
+           state.unemployment+=
+            (3-state.growth)*0.025;
+
+           if(state.inflation>55){
+            state.trust-=1.5;
+           }
+
+           if(state.inflation<20){
+            state.trust+=0.5;
+           }
+
+           if(state.budget<0){
+            state.debt+=1;
+            state.stability-=0.5;
+           }
+
+           if(state.debt>150){
+            state.stability-=0.5;
+           }
+
+           if(state.stress>=80){
+            state.health-=7;
+           }else if(state.stress>=60){
+            state.health-=3;
+           }else{
+            state.health+=2;
+           }
+
+           if(state.energy<10){
+            state.health-=3;
+           }
+
+           state.energy+=48+houses[state.house][3];
+
+           state.stress-=12+
+            Math.floor(houses[state.house][3]/3);
+
+           normalize();
+
+           while(
+            state.rank<ranks.length-1&&
+            state.xp>=ranks[state.rank+1][2]&&
+            state.reputation>=40&&
+            state.honesty>=40
+           ){
+            state.rank++;
+           }
+
+           var promotion=state.rank>oldRank;
+
+           if(promotion){
+
+            var rankReward=10+state.rank*5;
+
+            state.cash+=rankReward;
+
+            log("ارتقا به مقام "+ranks[state.rank][0]);
+           }
+
+           var reason="";
+
+           if(state.health<=0){
+            reason="سلامتی خود را از دست دادی.";
+           }else if(state.reputation<=0){
+            reason="به دلیل کاهش اعتبار از کار برکنار شدی.";
+           }else if(state.honesty<=0){
+            reason="سلامت اداری خود را از دست دادی.";
+           }else if(state.trust<=0){
+            reason="اعتماد عمومی از بین رفت.";
+           }else if(state.stability<=0){
+            reason="نظام بانکی دچار بحران شد.";
+           }else if(state.reserves<=0&&state.budget<=0){
+            reason="ذخایر و بودجه کشور تمام شدند.";
+           }else if(state.inflation>=120){
+            reason="اقتصاد وارد ابرتورم شد.";
+           }
+
+           if(reason){
+            endGame(false,reason);
+            return;
+           }
+
+           if(day>=365){
+            endGame(true,"۳۶۵ روز مدیریت اقتصادی را به پایان رساندی!");
+            return;
+           }
+
+           state.day++;
+
+           state.location=4;
+           state.actions=6;
+           state.policyUsed=false;
+           state.meetingUsed=false;
+           state.rested=false;
+           state.bankVisited=false;
+
+           makeEvents();
+
+           state.history.push(snapshot());
+
+           if(state.history.length>90){
+            state.history.shift();
+           }
+
+           var headlines=[
+            "بازارها در انتظار تصمیم‌های امروز هستند.",
+            "فعالان اقتصادی به سیاست‌های جدید امیدوارند.",
+            "گزارش تازه اقتصادی منتشر شد.",
+            "سه پرونده جدید روی میز شما قرار گرفته است.",
+            "امروز روز مهمی برای شبکه بانکی است.",
+            "کارشناسان در حال بررسی شرایط بازار هستند."
+           ];
+
+           state.news=headlines[random(0,headlines.length-1)];
+
+           if(promotion){
+            state.news="تبریک! به مقام "+ranks[state.rank][0]+" رسیدی.";
+           }
+
+           log("شروع روز کاری جدید");
+
+           normalize();
+
+           save();
+
+           page="city";
+
+           render();
+
+           window.scrollTo(0,0);
+
+           if(promotion||complete)victory();
+
+           modal(
+            '<div class="modalIcon">'+
+            (promotion?"🏆":"🌅")+
+            '</div>'+
+
+            '<h2 class="center">صبح روز '+fa(state.day)+'</h2>'+
+
+            (promotion?
+             '<div class="notice">تبریک! مقام جدید شما: '+
+             ranks[state.rank][0]+'</div>':"")+
+
+            row("پاداش عملکرد",money(reward))+
+
+            row("تجربه اضافه",fa(bonusXP))+
+
+            (salary>0?row("واریز حقوق",money(salary)):"")+
+
+            (expenses>0?row("هزینه زندگی",money(expenses)):"")+
+
+            (promotion?
+             row("پاداش ارتقا",money(10+state.rank*5)):"")+
+
+            row("موجودی شما",money(state.cash))+
+
+            row("نرخ دلار",fa(state.dollar)+" تومان")+
+
+            row("تورم",fa(state.inflation)+"٪")+
+
+            '<p class="muted">امروز سه پرونده جدید در انتظار توست.</p>'+
+
+            button("go:0","🏦 شروع کار در بانک","wide primary")+
+
+            button("close","🌆 ورود به شهر","wide blue"),
+
+            false
+           );
+          }
+
+          function endGame(win,reason){
+
+           state.gameOver=true;
+
+           var score=Math.max(0,Math.round(
+            state.xp+
+            state.trust*10+
+            state.reputation*10+
+            state.honesty*5+
+            state.stability*8-
+            state.inflation*5+
+            state.day*10
+           ));
+
+           save();
+
+           closeModal();
+
+           nav.innerHTML="";
+
+           page="result";
+
+           app.innerHTML=card(
+
+            '<div class="hero">'+
+            '<div class="heroBank">'+(win?"🏆":"📉")+'</div>'+
+            '<h2>'+(win?"پایان موفق مدیریت":"پایان دوران مدیریت")+'</h2>'+
+            '<p>'+reason+'</p>'+
+            '</div>'+
+
+            row("نام",escapeText(state.name))+
+            row("رتبه",ranks[state.rank][0])+
+            row("روزهای مدیریت",fa(state.day))+
+            row("موجودی",money(state.cash))+
+            row("اعتماد عمومی",fa(state.trust)+"٪")+
+            row("تورم",fa(state.inflation)+"٪")+
+            row("امتیاز نهایی",fa(score))+
+
+            button("menu","بازگشت به منوی اصلی","wide gold")
+
+           );
+
+           window.scrollTo(0,0);
+
+           if(win)victory();
+          }
+
+          function settings(){
+
+           modal(
+
+            '<div class="modalIcon">⚙️</div>'+
+
+            '<h2 class="center">تنظیمات بازی</h2>'+
+
+            button(
+             "sound",
+             state.sound?"🔊 صدا روشن است":"🔇 صدا خاموش است",
+             "wide blue"
+            )+
+
+            button("manualsave","💾 ذخیره بازی","wide primary")+
+
+            button("guide","📖 راهنمای بازی","wide")+
+
+            button("menu","🏠 منوی اصلی","wide gold")+
+
+            '<p class="muted center">نبض ایران | نسخه ۲.۰</p>'
+
+           );
+          }
+
+          function guide(){
+
+           modal(
+
+            '<div class="modalIcon">📖</div>'+
+
+            '<h2 class="center">راهنمای بازی</h2>'+
+
+            '<p>هر روز شش فرصت برای انجام فعالیت‌ها داری.</p>'+
+
+            '<p>به بانک برو و سه پرونده اقتصادی را بررسی کن.</p>'+
+
+            '<p>هر روز یک سیاست پولی انتخاب کن.</p>'+
+
+            '<p>با کسب تجربه و حفظ اعتبار و صداقت، ارتقا می‌گیری.</p>'+
+
+            '<p>هر ۳۰ روز حقوق و هر ۷ روز هزینه زندگی محاسبه می‌شود.</p>'+
+
+            '<p>برای کاهش استرس به باشگاه برو یا در خانه استراحت کن.</p>'+
+
+            '<p>برای خرید خودرو و خانه از نقشه شهر استفاده کن.</p>'+
+
+            '<p>هدف تو رسیدن به ریاست بانک مرکزی و مدیریت ۳۶۵ روز اقتصادی است.</p>'+
+
+            '<div class="notice">تمام اعداد و اتفاقات بازی فرضی هستند.</div>'
+
+           );
+          }
+
+          function render(){
+
+           if(!state||state.gameOver)return;
+
+           var content="";
+
+           switch(page){
+
+            case "city":
+             content=cityHTML();
+             break;
+
+            case "bank":
+             content=bankHTML();
+             break;
+
+            case "market":
+             content=marketHTML();
+             break;
+
+            case "life":
+             content=lifeHTML();
+             break;
+
+            case "tasks":
+             content=tasksHTML();
+             break;
+
+            default:
+             page="city";
+             content=cityHTML();
+           }
+
+           app.innerHTML=header()+content;
+
+           navigation();
+          }
+
+          function goPage(target){
+
+           if(moving||!state||state.gameOver)return;
+
+           if(state.activeEvent){
+            openEvent();
+            return;
+           }
+
+           closeModal();
+
+           if(target==="bank"&&state.location!==0){
+            travel(0);
+            return;
+           }
+
+           if(target==="bank"){
+            state.bankVisited=true;
+           }
+
+           page=target;
+
+           render();
+
+           save();
+
+           window.scrollTo(0,0);
+          }
+
+          function continueGame(){
+
+           var data=load();
+
+           if(!data||data.gameOver){
+            toast("ذخیره معتبری پیدا نشد.");
+            return;
+           }
+
+           state=data;
+
+           if(!Array.isArray(state.history)){
+            state.history=[];
+           }
+
+           if(!state.history.length){
+            state.history.push(snapshot());
+           }
+
+           if(!Array.isArray(state.log)){
+            state.log=[];
+           }
+
+           if(!state.events||state.events.length!==3){
+            makeEvents();
+           }
+
+           if(!ranks[state.rank])state.rank=0;
+           if(!houses[state.house])state.house=0;
+           if(!cars[state.car])state.car=0;
+           if(!places[state.location])state.location=4;
+
+           if(state.eventIndex>=3){
+            state.activeEvent=false;
+           }
+
+           normalize();
+
+           closeModal();
+
+           page="city";
+
+           if(state.activeEvent){
+            state.location=0;
+            page="bank";
+           }
+
+           render();
+
+           window.scrollTo(0,0);
+
+           if(state.activeEvent){
+            openEvent();
+           }
+          }
+
+          function returnMenu(){
+
+           if(moving)return;
+
+           if(state&&!state.gameOver){
+            save();
+           }
+
+           closeModal();
+
+           state=null;
+
+           page="welcome";
+
+           welcome();
+
+           window.scrollTo(0,0);
+          }
+
+          function handleAction(action){
+
+           if(!action||moving)return;
+
+           var parts=action.split(":");
+
+           var act=parts[0];
+           var arg=parts[1];
+           var number=parseInt(arg,10);
+
+           if(act==="close"){
+
+            if(state&&state.activeEvent)return;
+
+            closeModal();
+
+            return;
+           }
+
+           if(act==="new"){
+
+            var nameField=document.getElementById("playerName");
+
+            var name=nameField?
+             nameField.value.trim():"";
+
+            if(!name){
+             name="آرمان ایرانی";
+            }
+
+            var old=load();
+
+            if(old&&!old.gameOver){
+
+             modal(
+              '<div class="modalIcon">⚠️</div>'+
+              '<h2>شروع بازی جدید</h2>'+
+              '<p>ذخیره قبلی جایگزین خواهد شد. مطمئنی؟</p>'+
+              button("restart:"+arg,"شروع بازی جدید","wide red")
+             );
+
+            }else{
+
+             startNew(name,arg);
+
+             window.scrollTo(0,0);
+            }
+
+            return;
+           }
+
+           if(act==="restart"){
+
+            var field=document.getElementById("playerName");
+
+            var player=field?field.value.trim():"";
+
+            startNew(player||"آرمان ایرانی",arg);
+
+            window.scrollTo(0,0);
+
+            return;
+           }
+
+           if(act==="continue"){
+            continueGame();
+            return;
+           }
+
+           if(act==="menu"){
+            returnMenu();
+            return;
+           }
+
+           if(!state||state.gameOver)return;
+
+           if(state.activeEvent&&act!=="decision"){
+            openEvent();
+            return;
+           }
+
+           switch(act){
+
+            case "page":
+             goPage(arg);
+             break;
+
+            case "go":
+             if(!isNaN(number)){
+              window.scrollTo(0,0);
+              travel(number);
+             }
+             break;
+
+            case "event":
+             openEvent();
+             break;
+
+            case "decision":
+             decide(number);
+             break;
+
+            case "policy":
+             policyDialog();
+             break;
+
+            case "policySet":
+             setPolicy(number);
+             break;
+
+            case "meeting":
+             meetingDecision(number);
+             break;
+
+            case "chart":
+             if(Object.prototype.hasOwnProperty.call(chartNames,arg)){
+              selectedChart=arg;
+              render();
+             }
+             break;
+
+            case "rest":
+             rest();
+             break;
+
+            case "service":
+             useService(arg);
+             break;
+
+            case "buy":
+             buy(arg,parseInt(parts[2],10));
+             break;
+
+            case "phone":
+             phone();
+             break;
+
+            case "messages":
+             messages();
+             break;
+
+            case "achievements":
+             achievements();
+             break;
+
+            case "report":
+             dailyReport();
+             break;
+
+            case "settings":
+             settings();
+             break;
+
+            case "guide":
+             guide();
+             break;
+
+            case "sound":
+             state.sound=!state.sound;
+             save();
+             settings();
+             if(state.sound)sound(700);
+             break;
+
+            case "manualsave":
+             try{
+              localStorage.setItem(KEY,JSON.stringify(state));
+              toast("بازی ذخیره شد.");
+             }catch(e){
+              toast("ذخیره بازی امکان‌پذیر نیست.");
+             }
+             break;
+
+            case "endday":
+             confirmEnd();
+             break;
+
+            case "finishday":
+             finishDay();
+             break;
+           }
+          }
+
+          document.addEventListener("click",function(e){
+
+           var target=e.target;
+
+           while(target&&target!==document){
+
+            if(target.getAttribute){
+
+             var action=target.getAttribute("data-action");
+
+             if(action){
+
+              if(target.disabled)return;
+
+              e.preventDefault();
+
+              handleAction(action);
+
+              return;
+             }
+            }
+
+            target=target.parentNode;
+           }
+          });
+
+          window.bankGameBack=function(){
+
+           if(moving)return true;
+
+           if(modalEl.classList.contains("open")){
+
+            if(state&&state.activeEvent)return true;
+
+            closeModal();
+
+            return true;
+           }
+
+           if(page==="result"){
+            returnMenu();
+            return true;
+           }
+
+           if(state&&page!=="city"&&page!=="welcome"){
+
+            goPage("city");
+
+            return true;
+           }
+
+           return false;
+          };
+
+          document.addEventListener("keydown",function(e){
+
+           if(e.key==="Escape"){
+            if(window.bankGameBack()){
+             e.preventDefault();
+            }
+           }
+          });
+
+          document.addEventListener("visibilitychange",function(){
+
+           if(document.hidden&&state){
+            save();
+           }
+          });
+
+          window.addEventListener("pagehide",function(){
+           if(state)save();
+          });
+
+          welcome();
+
+          window.nabzReady=true;
+
+          })();
+          </script>
+          </body>
+          </html>
+          '''
+
+          fixed = source + ending
+
+          Path("project/assets/index.html").write_text(
+              fixed, encoding="utf-8"
+          )
+
+          Path("output/index.html").write_text(
+              fixed, encoding="utf-8"
+          )
+
+          scripts = re.findall(
+              r'<script\b[^>]*>(.*?)</script\s*>',
+              fixed,
+              flags=re.I | re.S
+          )
+
+          if len(scripts) < 2:
+              raise SystemExit("Game scripts are incomplete")
+
+          for i, code in enumerate(scripts):
+              Path("build/script-" + str(i) + ".js").write_text(
+                  code,
+                  encoding="utf-8"
+              )
+
+          print("Original HTML characters:", len(original))
+          print("Repaired HTML characters:", len(fixed))
+          print("Game repair completed.")
+          PYTHON
+
+      - name: Check all JavaScript syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          node --version
+
+          for file in build/script-*.js; do
+            echo "Checking $file"
+            node --check "$file"
+          done
+
+          echo "JavaScript syntax passed."
+
+      - name: Test game menu and first working day
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          npm install --prefix build/test playwright-core@1.51.1 --no-audit --no-fund
+
+          cat > build/test/test.cjs <<'NODE'
+          const {chromium}=require("playwright-core");
+          const assert=require("node:assert/strict");
+          const path=require("node:path");
+          const fs=require("node:fs");
+          const {pathToFileURL}=require("node:url");
+
+          (async()=>{
+
+            const chrome=[
+              "/usr/bin/google-chrome",
+              "/usr/bin/google-chrome-stable",
+              "/usr/bin/chromium"
+            ].find(p=>fs.existsSync(p));
+
+            if(!chrome){
+              throw new Error("Chrome was not found on runner.");
+            }
+
+            const browser=await chromium.launch({
+              executablePath:chrome,
+              headless:true
+            });
+
+            const errors=[];
+
+            try{
+
+              const page=await browser.newPage({
+                viewport:{width:390,height:844}
+              });
+
+              page.setDefaultTimeout(10000);
+
+              page.on("pageerror",e=>{
+                errors.push(e.message);
+                console.error(e);
+              });
+
+              const url=pathToFileURL(
+                path.resolve("project/assets/index.html")
+              ).href;
+
+              await page.goto(url);
+
+              await page.waitForSelector("#playerName");
+
+              assert.equal(
+                await page.evaluate(()=>window.nabzReady),
+                true
+              );
+
+              console.log("Main menu passed.");
+
+              await page.locator('[data-action="new:normal"]').click();
+
+              await page.locator(
+                '#modalBox [data-action="go:0"]'
+              ).click();
+
+              await page.waitForSelector(".office");
+
+              console.log("Bank entrance passed.");
+
+              for(let i=0;i<3;i++){
+
+                if(i===0){
+                  await page.locator(
+                    '#app [data-action="event"].wide'
+                  ).click();
+                }else{
+                  await page.locator(
+                    '#modalBox [data-action="event"]'
+                  ).click();
+                }
+
+                await page.locator(
+                  '#modalBox [data-action="decision:0"]'
+                ).click();
+              }
+
+              console.log("Three daily events passed.");
+
+              await page.locator(
+                '#modalBox [data-action="close"]'
+              ).click();
+
+              await page.locator(
+                '#app [data-action="policy"].wide'
+              ).click();
+
+              await page.locator(
+                '[data-action="policySet:0"]'
+              ).click();
+
+              console.log("Policy selection passed.");
+
+              for(const tab of ["market","life","tasks","city"]){
+                await page.locator(
+                  '#nav [data-action="page:'+tab+'"]'
+                ).click();
+              }
+
+              console.log("Navigation passed.");
+
+              await page.locator(
+                '#app [data-action="endday"]'
+              ).click();
+
+              await page.locator(
+                '#modalBox [data-action="finishday"]'
+              ).click();
+
+              await page.waitForSelector(
+                '#modalBox [data-action="close"]'
+              );
+
+              const saved=await page.evaluate(()=>{
+                return JSON.parse(
+                  localStorage.getItem("nabz_iran_bank_v1")
+                );
+              });
+
+              assert.equal(saved.day,2);
+              assert.equal(saved.events.length,3);
+              assert.equal(saved.actions,6);
+
+              console.log("Day 2 and autosave passed.");
+
+              await page.reload();
+
+              await page.locator(
+                '[data-action="continue"]'
+              ).click();
+
+              await page.waitForSelector(".cityScene");
+
+              assert.equal(errors.length,0);
+              assert.equal(await page.locator("#gameError").count(),0);
+
+              console.log("All browser game tests passed.");
+
+            }finally{
+              await browser.close();
+            }
+
+          })().catch(e=>{
+            console.error(e);
+            process.exit(1);
+          });
+          NODE
+
+          node build/test/test.cjs
+
+      - name: Create Android manifest and icon
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > project/AndroidManifest.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
-          <manifest
-              xmlns:android="http://schemas.android.com/apk/res/android"
-              package="ir.hezarvazhe.game"
-              android:versionCode="1"
-              android:versionName="1.0">
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="ir.nabziran.bank"
+              android:versionCode="2"
+              android:versionName="2.0">
 
               <uses-sdk
                   android:minSdkVersion="23"
                   android:targetSdkVersion="35" />
 
-              <uses-permission
-                  android:name="android.permission.VIBRATE" />
-
               <application
-                  android:label="@string/app_name"
-                  android:icon="@drawable/game_icon"
-                  android:theme="@style/GameTheme"
+                  android:allowBackup="false"
                   android:hardwareAccelerated="true"
-                  android:allowBackup="true"
+                  android:icon="@drawable/game_icon"
+                  android:label="@string/app_name"
                   android:supportsRtl="true"
-                  android:usesCleartextTraffic="false">
+                  android:usesCleartextTraffic="false"
+                  android:theme="@style/GameTheme">
 
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
                       android:screenOrientation="portrait"
-                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:windowSoftInputMode="adjustResize">
 
                       <intent-filter>
-
-                          <action
-                              android:name="android.intent.action.MAIN" />
-
-                          <category
-                              android:name="android.intent.category.LAUNCHER" />
-
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
 
                   </activity>
-
               </application>
-
           </manifest>
-          EOF
+          XML
 
-          cat > project/res/values/strings.xml <<'EOF'
+          cat > project/res/values/strings.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <string name="app_name">هزار واژه</string>
+              <string name="app_name">نبض ایران</string>
           </resources>
-          EOF
+          XML
 
-          cat > project/res/values/styles.xml <<'EOF'
+          cat > project/res/values/styles.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-
-              <style
-                  name="GameTheme"
-                  parent="@android:style/Theme.Material.NoActionBar">
-
-                  <item name="android:windowNoTitle">
-                      true
-                  </item>
-
-                  <item name="android:windowFullscreen">
-                      true
-                  </item>
-
-                  <item name="android:windowBackground">
-                      #24104F
-                  </item>
-
-                  <item name="android:colorAccent">
-                      #FFD54F
-                  </item>
-
-                  <item name="android:navigationBarColor">
-                      #24104F
-                  </item>
-
-                  <item name="android:statusBarColor">
-                      #24104F
-                  </item>
-
+              <style name="GameTheme" parent="@android:style/Theme.Material.NoActionBar">
+                  <item name="android:windowNoTitle">true</item>
+                  <item name="android:windowFullscreen">true</item>
+                  <item name="android:windowBackground">#101D30</item>
+                  <item name="android:statusBarColor">#101D30</item>
+                  <item name="android:navigationBarColor">#101D30</item>
+                  <item name="android:colorAccent">#FFCC65</item>
+                  <item name="android:fontFamily">sans</item>
               </style>
-
           </resources>
-          EOF
+          XML
 
-          echo "Android project created"
-
-      - name: Create game icon
-        shell: bash
-        run: |
-          set -e
-
-          cat > project/res/drawable/game_icon.xml <<'EOF'
+          cat > project/res/drawable/game_icon.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
-
-          <vector
-              xmlns:android="http://schemas.android.com/apk/res/android"
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="108dp"
               android:height="108dp"
               android:viewportWidth="108"
               android:viewportHeight="108">
 
               <path
-                  android:fillColor="#24104F"
+                  android:fillColor="#10283F"
                   android:pathData="M0,0H108V108H0Z"/>
 
               <path
-                  android:fillColor="#6737C5"
-                  android:pathData="M12,12H96V96H12Z"/>
+                  android:fillColor="#1C4664"
+                  android:pathData="M54,5 A49,49 0,1 1,53.9 5Z"/>
 
               <path
-                  android:fillColor="#A96A11"
-                  android:pathData="M23,30H85V88H23Z"/>
-
-              <path
-                  android:fillColor="#FFD447"
-                  android:pathData="M23,21H85V79H23Z"/>
-
-              <path
-                  android:fillColor="#FFF3AE"
-                  android:pathData="M23,21H85L77,29H31Z"/>
-
-              <path
-                  android:fillColor="#4B2398"
-                  android:pathData="M35,40L42,40L42,51Q42,59 54,59Q66,59 66,51L66,40L73,40L73,52Q73,66 54,66Q35,66 35,52Z"/>
-
-              <path
-                  android:fillColor="#4B2398"
-                  android:pathData="M50,69H58V76H50Z"/>
+                  android:fillColor="#FFCE68"
+                  android:pathData="M54,15 L94,38 L94,44 L14,44 L14,38 Z"/>
 
               <path
                   android:fillColor="#FFFFFF"
-                  android:pathData="M14,12L16,18L22,20L16,22L14,28L12,22L6,20L12,18Z"/>
+                  android:pathData="M23,48 H32 V77 H23 Z M41,48 H50 V77 H41 Z M58,48 H67 V77 H58 Z M76,48 H85 V77 H76 Z"/>
 
               <path
-                  android:fillColor="#FFE777"
-                  android:pathData="M92,78L94,84L100,86L94,88L92,94L90,88L84,86L90,84Z"/>
+                  android:fillColor="#FFCE68"
+                  android:pathData="M17,80 H91 V86 H17 Z M12,89 H96 V95 H12 Z"/>
 
+              <path
+                  android:fillColor="#10283F"
+                  android:pathData="M54,25 A6,6 0,1 1,53.9 25Z"/>
           </vector>
-          EOF
+          XML
 
-          echo "Game icon created"
-
-      - name: Create game activity
+      - name: Create Android game engine
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          cat > project/src/ir/hezarvazhe/game/MainActivity.java <<'EOF'
-          package ir.hezarvazhe.game;
+          cat > project/src/ir/nabziran/bank/MainActivity.java <<'JAVA'
+          package ir.nabziran.bank;
 
           import android.app.Activity;
           import android.app.AlertDialog;
@@ -280,263 +1349,218 @@ jobs:
           import android.webkit.WebSettings;
           import android.webkit.WebViewClient;
           import android.webkit.WebChromeClient;
+          import android.webkit.ConsoleMessage;
           import android.webkit.WebResourceRequest;
           import android.webkit.WebResourceResponse;
-          import android.webkit.ValueCallback;
-          import android.content.DialogInterface;
-
+          import android.util.Log;
           import java.io.InputStream;
-          import java.io.IOException;
+          import java.io.ByteArrayOutputStream;
           import java.io.ByteArrayInputStream;
 
           public class MainActivity extends Activity {
 
               private WebView game;
 
-              private static final String GAME_URL =
-                  "https://game.invalid/index.html";
+              private boolean exitDialogOpen=false;
+
+              private static final String BASE_URL =
+                  "https://game.invalid/";
 
               @Override
-              protected void onCreate(Bundle savedInstanceState) {
+              protected void onCreate(Bundle savedInstanceState){
 
                   super.onCreate(savedInstanceState);
 
-                  fullscreen();
+                  game=new WebView(this);
 
-                  game = new WebView(this);
-
-                  game.setBackgroundColor(
-                      Color.rgb(36,16,79)
-                  );
+                  game.setBackgroundColor(Color.rgb(16,29,48));
 
                   game.setVerticalScrollBarEnabled(false);
                   game.setHorizontalScrollBarEnabled(false);
+                  game.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
-                  game.setOverScrollMode(
-                      View.OVER_SCROLL_NEVER
-                  );
-
-                  WebSettings settings = game.getSettings();
+                  WebSettings settings=game.getSettings();
 
                   settings.setJavaScriptEnabled(true);
                   settings.setDomStorageEnabled(true);
-
                   settings.setDefaultTextEncodingName("UTF-8");
-
                   settings.setSupportZoom(false);
                   settings.setBuiltInZoomControls(false);
                   settings.setDisplayZoomControls(false);
-
                   settings.setAllowFileAccess(false);
                   settings.setAllowContentAccess(false);
-
-                  settings.setJavaScriptCanOpenWindowsAutomatically(
-                      false
-                  );
-
+                  settings.setJavaScriptCanOpenWindowsAutomatically(false);
+                  settings.setMediaPlaybackRequiresUserGesture(true);
                   settings.setTextZoom(100);
+                  settings.setBlockNetworkLoads(true);
 
-                  settings.setMediaPlaybackRequiresUserGesture(
-                      true
-                  );
-
-                  game.setWebChromeClient(
-                      new WebChromeClient()
-                  );
-
-                  game.setWebViewClient(new WebViewClient() {
+                  game.setWebChromeClient(new WebChromeClient(){
 
                       @Override
-                      public WebResourceResponse shouldInterceptRequest(
-                          WebView view,
-                          WebResourceRequest request
-                      ) {
+                      public boolean onConsoleMessage(ConsoleMessage msg){
 
-                          String address =
-                              request.getUrl().toString();
-
-                          if(GAME_URL.equals(address)){
-
-                              try{
-
-                                  InputStream file =
-                                      getAssets().open("index.html");
-
-                                  return new WebResourceResponse(
-                                      "text/html",
-                                      "UTF-8",
-                                      file
-                                  );
-
-                              }catch(IOException error){
-
-                                  return new WebResourceResponse(
-                                      "text/plain",
-                                      "UTF-8",
-                                      new ByteArrayInputStream(
-                                          "Game file missing".getBytes()
-                                      )
-                                  );
-                              }
-                          }
-
-                          return new WebResourceResponse(
-                              "text/plain",
-                              "UTF-8",
-                              new ByteArrayInputStream(
-                                  new byte[0]
-                              )
+                          Log.d(
+                              "NabzIran",
+                              msg.message()+
+                              " line="+msg.lineNumber()
                           );
-                      }
 
-                      @Override
-                      public boolean shouldOverrideUrlLoading(
-                          WebView view,
-                          WebResourceRequest request
-                      ) {
                           return true;
                       }
+                  });
+
+                  game.setWebViewClient(new WebViewClient(){
 
                       @Override
                       public boolean shouldOverrideUrlLoading(
                           WebView view,
                           String url
-                      ) {
+                      ){
                           return true;
                       }
 
+                      @Override
+                      public boolean shouldOverrideUrlLoading(
+                          WebView view,
+                          WebResourceRequest request
+                      ){
+                          return true;
+                      }
+
+                      @Override
+                      public WebResourceResponse shouldInterceptRequest(
+                          WebView view,
+                          WebResourceRequest request
+                      ){
+                          return new WebResourceResponse(
+                              "text/plain",
+                              "UTF-8",
+                              new ByteArrayInputStream(new byte[0])
+                          );
+                      }
                   });
 
                   setContentView(game);
 
-                  game.loadUrl(GAME_URL);
+                  hideBars();
+
+                  try{
+
+                      InputStream input=
+                          getAssets().open("index.html");
+
+                      ByteArrayOutputStream output=
+                          new ByteArrayOutputStream();
+
+                      byte[] buffer=new byte[8192];
+
+                      int count;
+
+                      while((count=input.read(buffer))!=-1){
+                          output.write(buffer,0,count);
+                      }
+
+                      input.close();
+
+                      String html=output.toString("UTF-8");
+
+                      game.loadDataWithBaseURL(
+                          BASE_URL,
+                          html,
+                          "text/html",
+                          "UTF-8",
+                          null
+                      );
+
+                  }catch(Exception error){
+
+                      Log.e("NabzIran","Game loading failed",error);
+
+                      new AlertDialog.Builder(this)
+                          .setTitle("خطای اجرای بازی")
+                          .setMessage(
+                              "فایل بازی باز نشد.\n"+
+                              error.getMessage()
+                          )
+                          .setPositiveButton(
+                              "خروج",
+                              (dialog,which)->finish()
+                          )
+                          .show();
+                  }
               }
 
-              @SuppressWarnings("deprecation")
-              private void fullscreen(){
+              private void hideBars(){
 
-                  getWindow()
-                      .getDecorView()
+                  getWindow().getDecorView()
                       .setSystemUiVisibility(
-
-                          View.SYSTEM_UI_FLAG_FULLSCREEN
-
-                          | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-
-                          | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-
-                          | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-
-                          | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-
-                          | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                          View.SYSTEM_UI_FLAG_FULLSCREEN |
+                          View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                          View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                       );
               }
 
               @Override
-              public void onWindowFocusChanged(
-                  boolean hasFocus
-              ){
+              public void onWindowFocusChanged(boolean focus){
 
-                  super.onWindowFocusChanged(hasFocus);
+                  super.onWindowFocusChanged(focus);
 
-                  if(hasFocus){
-                      fullscreen();
+                  if(focus){
+                      hideBars();
                   }
+              }
+
+              private void showExitDialog(){
+
+                  if(exitDialogOpen||isFinishing())return;
+
+                  exitDialogOpen=true;
+
+                  AlertDialog dialog=
+                      new AlertDialog.Builder(this)
+                          .setTitle("نبض ایران")
+                          .setMessage("می‌خواهید از بازی خارج شوید؟")
+                          .setPositiveButton(
+                              "خروج",
+                              (d,w)->finish()
+                          )
+                          .setNegativeButton(
+                              "ادامه بازی",
+                              null
+                          )
+                          .create();
+
+                  dialog.setOnDismissListener(d->{
+                      exitDialogOpen=false;
+                      hideBars();
+                  });
+
+                  dialog.show();
               }
 
               @Override
               public void onBackPressed(){
 
-                  if(game == null){
+                  if(game==null){
                       finish();
                       return;
                   }
 
-                  String script =
-
-                      "(function(){" +
-
-                      "if(document.getElementById('helpModal')" +
-                      ".classList.contains('open')){" +
-                      "closeModals();return true;}" +
-
-                      "if(document.getElementById('winModal')" +
-                      ".classList.contains('open')){" +
-                      "goHome();return true;}" +
-
-                      "if(document.getElementById('game')" +
-                      ".classList.contains('active')){" +
-                      "backToLevels();return true;}" +
-
-                      "if(document.getElementById('levels')" +
-                      ".classList.contains('active')){" +
-                      "showChapters();return true;}" +
-
-                      "if(document.getElementById('chapters')" +
-                      ".classList.contains('active')){" +
-                      "goHome();return true;}" +
-
-                      "return false;" +
-
-                      "})();";
-
                   game.evaluateJavascript(
-
-                      script,
-
-                      new ValueCallback<String>(){
-
-                          @Override
-                          public void onReceiveValue(
-                              String value
-                          ){
-
-                              if(!"true".equals(value)){
-                                  showExitDialog();
-                              }
+                      "(function(){"+
+                      "try{"+
+                      "if(typeof window.bankGameBack==='function'){"+
+                      "return !!window.bankGameBack();"+
+                      "}"+
+                      "}catch(e){}"+
+                      "return false;"+
+                      "})();",
+                      value->{
+                          if(!"true".equals(value)){
+                              showExitDialog();
                           }
                       }
                   );
-              }
-
-              private void showExitDialog(){
-
-                  new AlertDialog.Builder(this)
-
-                      .setTitle("خروج از بازی")
-
-                      .setMessage(
-                          "آیا می‌خواهی از بازی خارج شوی؟"
-                      )
-
-                      .setPositiveButton(
-                          "بله",
-                          new DialogInterface.OnClickListener(){
-
-                              @Override
-                              public void onClick(
-                                  DialogInterface dialog,
-                                  int which
-                              ){
-                                  finish();
-                              }
-                          }
-                      )
-
-                      .setNegativeButton("خیر",null)
-
-                      .show();
-              }
-
-              @Override
-              protected void onPause(){
-
-                  if(game != null){
-                      game.onPause();
-                  }
-
-                  super.onPause();
               }
 
               @Override
@@ -544,29 +1568,41 @@ jobs:
 
                   super.onResume();
 
-                  if(game != null){
+                  if(game!=null){
                       game.onResume();
                   }
 
-                  fullscreen();
+                  hideBars();
+              }
+
+              @Override
+              protected void onPause(){
+
+                  if(game!=null){
+                      game.onPause();
+                  }
+
+                  super.onPause();
               }
 
               @Override
               protected void onDestroy(){
 
-                  if(game != null){
+                  if(game!=null){
 
                       game.stopLoading();
+
+                      game.removeAllViews();
+
                       game.destroy();
-                      game = null;
+
+                      game=null;
                   }
 
                   super.onDestroy();
               }
           }
-          EOF
-
-          echo "Game activity created"
+          JAVA
 
       - name: Compile Android resources
         shell: bash
@@ -584,8 +1620,6 @@ jobs:
             -o build/game-unsigned.apk \
             build/resources.zip
 
-          echo "Resources compiled"
-
       - name: Compile Java
         shell: bash
         run: |
@@ -597,16 +1631,9 @@ jobs:
             -target 8 \
             -classpath "$ANDROID_JAR" \
             -d build/classes \
-            project/src/ir/hezarvazhe/game/MainActivity.java
+            project/src/ir/nabziran/bank/MainActivity.java
 
           jar cf build/classes.jar -C build/classes .
-
-          echo "Java compiled successfully"
-
-      - name: Convert Java to DEX
-        shell: bash
-        run: |
-          set -euo pipefail
 
           "$BUILD_TOOLS/d8" \
             --min-api 23 \
@@ -614,32 +1641,20 @@ jobs:
             --output build/dex \
             build/classes.jar
 
-          test -s build/dex/classes.dex
-
-          echo "DEX created successfully"
-
-      - name: Package APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
           (
             cd build/dex
             zip -q -0 ../game-unsigned.apk *.dex
           )
 
-          "$BUILD_TOOLS/zipalign" \
-            -f \
-            4 \
-            build/game-unsigned.apk \
-            build/game-aligned.apk
-
-          echo "APK packaged successfully"
-
-      - name: Generate test signing key
+      - name: Sign APK
         shell: bash
         run: |
           set -euo pipefail
+
+          "$BUILD_TOOLS/zipalign" \
+            -f 4 \
+            build/game-unsigned.apk \
+            build/game-aligned.apk
 
           keytool -genkeypair \
             -keystore build/debug.keystore \
@@ -653,45 +1668,46 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US" \
             -noprompt
 
-          echo "Test signing key created"
-
-      - name: Sign APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
           "$BUILD_TOOLS/apksigner" sign \
             --ks build/debug.keystore \
             --ks-key-alias androiddebugkey \
             --ks-pass pass:android \
             --key-pass pass:android \
             --min-sdk-version 23 \
-            --out output/HezarVazhe.apk \
+            --out output/NabzIran.apk \
             build/game-aligned.apk
 
-          echo "APK signed"
-
-      - name: Verify APK
+      - name: Verify APK and game files
         shell: bash
         run: |
           set -euo pipefail
 
           "$BUILD_TOOLS/apksigner" verify \
             --verbose \
-            output/HezarVazhe.apk
+            output/NabzIran.apk
 
-          test -s output/HezarVazhe.apk
+          unzip -t output/NabzIran.apk
 
-          unzip -t output/HezarVazhe.apk
+          unzip -p output/NabzIran.apk assets/index.html > build/packed.html
 
-          echo "APK verified successfully"
+          cmp project/assets/index.html build/packed.html
 
-          ls -lh output/HezarVazhe.apk
+          echo "APK verification passed."
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+          ls -lh output/
+
+      - name: Upload Nabz Iran APK
+        uses: actions/upload-artifact@v6
         with:
-          name: HezarVazhe-APK
-          path: output/HezarVazhe.apk
-          retention-days: 30
+          name: NabzIran-APK
+          path: output/NabzIran.apk
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload repaired HTML game
+        uses: actions/upload-artifact@v6
+        with:
+          name: NabzIran-Fixed-HTML
+          path: output/index.html
+          if-no-files-found: error
+          retention-days: 30
